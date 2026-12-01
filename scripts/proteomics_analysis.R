@@ -158,60 +158,85 @@ run_inputs <- function(cfg, root, out) {
 
 
 # Histology and serum biochemistry
-# Values are supplied in an animal-level input table.
-run_figure2 <- function(cfg,root,out) {
-  path <- file.path(root,"data","Figure2_animal_level.csv")
-  if(!file.exists(path)) {message("Figure 2 skipped: animal-level source CSV not supplied");return(NULL)}
-  x <- read_csv(path)
-  required_cols(x,c("sample_id","NAS","ORO_intensity_x1e5","AST","ALT"),"Figure2")
-  x$sample_id <- as.character(x$sample_id)
-  validate_sample_ids(x$sample_id,cfg)
-  x$group <- factor(get_group(x$sample_id),levels=cfg$groups)
-  assert_true(all(table(x$group)==3L),"Figure 2 requires three independent animals per group")
-  x <- x[match(cfg$samples,x$sample_id),,drop=FALSE]
-  cols <- c("NAS","ORO_intensity_x1e5","AST","ALT")
-  descs <- c(NAS="NAFLD Activity Score",ORO_intensity_x1e5="Oil Red O staining intensity (x 10^5)",
-             AST="Serum AST (IU/L)",ALT="Serum ALT (IU/L)")
-  stat <- list(); summaries <- list(); tukeys <- list()
-  for(k in cols) {
-    val <- suppressWarnings(as.numeric(x[[k]]))
-    # Use all animal-level measurements for the four-group comparison.
-    assert_true(all(is.finite(val)),paste("Figure 2:",k,"must have exactly 12 numerical animal-level values"))
-    if(k=="NAS") assert_true(all(val>=0 & val<=8),"NAS values must be 0 to 8")
-    d <- data.frame(group=x$group,value=val)
-    fit <- stats::aov(value ~ group,data=d)
-    a <- base::summary(fit)[[1]]
-    stat[[k]] <- data.frame(measure=k,df_between=a$Df[1],df_within=a$Df[2],
-                            F=a$`F value`[1],p_value=a$`Pr(>F)`[1])
-    summaries[[k]] <- aggregate(value ~ group,d,function(v)c(n=length(v),mean=mean(v),sd=sd(v)))
-    summaries[[k]] <- data.frame(measure=k,group=summaries[[k]]$group,
-                                n=summaries[[k]]$value[,"n"],mean=summaries[[k]]$value[,"mean"],
-                                sd=summaries[[k]]$value[,"sd"])
-    if(k %in% c("NAS","ORO_intensity_x1e5")) {
-      tk <- as.data.frame(TukeyHSD(fit)$group)
-      tk$contrast <- rownames(tk)
-      tk$measure <- k
-      tukeys[[k]] <- tk[,c("measure","contrast","diff","lwr","upr","p adj")]
-    }
-    ss <- summaries[[k]]
-    p <- ggplot2::ggplot(d,ggplot2::aes(group,value)) +
-      ggplot2::geom_col(data=ss,ggplot2::aes(x=group,y=mean,fill=group),
-                        inherit.aes=FALSE,width=.7,alpha=.85,show.legend=FALSE) +
-      ggplot2::geom_point(position=ggplot2::position_jitter(width=0.05,height=0),
-                          size=2.1,shape=21,fill="white",color="gray50") +
-      ggplot2::geom_errorbar(data=ss,ggplot2::aes(x=group,ymin=mean-sd,ymax=mean+sd),
-                              inherit.aes=FALSE,width=0.25) +
-      ggplot2::labs(x=NULL,y=descs[k]) + base_theme()
-    plot_save(p,file.path(out,"figures",paste0("Fig2_",k,".pdf")),6,4.5)
-    plot_save(p,file.path(out,"figures",paste0("Fig2_",k,".tiff")),6,4.5)
+# Independent panel-by-group measurements; rows are not treated as matched across panels.
+# Input: data/Figure2_CtoF_Individual_Data.csv with columns Panel, Group, Animal_Row, Value.
+run_figure2 <- function(cfg, root, out) {
+  path <- file.path(root, "data", "Figure2_CtoF_Individual_Data.csv")
+  if (!file.exists(path)) {
+    message("Figure 2 skipped: data/Figure2_CtoF_Individual_Data.csv not supplied")
+    return(NULL)
   }
-  stats <- do.call(rbind,stat)
-  write_csv(stats,file.path(out,"tables","Fig2_one_way_ANOVA.csv"))
-  write_csv(do.call(rbind,summaries),file.path(out,"tables","Fig2_mean_sd.csv"))
-  write_csv(do.call(rbind,tukeys),file.path(out,"tables","Fig2_Tukey_NAS_ORO.csv"))
-  stats
+  x <- read_csv(path)
+  required_cols(x, c("Panel", "Group", "Animal_Row", "Value"), "Figure 2")
+  x$Panel <- trimws(as.character(x$Panel))
+  x$Group <- trimws(as.character(x$Group))
+  x$Animal_Row <- trimws(as.character(x$Animal_Row))
+  x$Value <- suppressWarnings(as.numeric(x$Value))
+  assert_true(nrow(x) == 48L, "Figure 2 expects 48 selected observations (4 panels x 4 groups x 3)")
+  assert_true(all(x$Panel %in% c("C", "D", "E", "F")), "Unexpected Figure 2 panel")
+  assert_true(all(x$Group %in% cfg$groups), "Unexpected Figure 2 group")
+  assert_true(all(is.finite(x$Value)), "Figure 2 has missing or nonnumeric measurements")
+  assert_true(!anyDuplicated(x[, c("Panel", "Group", "Animal_Row")]),
+              "Repeated observation identifiers within Figure 2 panel and group")
+  tab <- table(factor(x$Panel, levels=c("C", "D", "E", "F")),
+               factor(x$Group, levels=cfg$groups))
+  assert_true(all(tab == 3L), "Figure 2 requires three selected observations per group in every panel")
+  assert_true(all(x$Value[x$Panel == "C"] >= 0 & x$Value[x$Panel == "C"] <= 8),
+              "NAS scores must be between 0 and 8")
+  # The file's Panel D values are used as provided; no unit rescaling is applied.
+  definitions <- data.frame(
+    Panel=c("C", "D", "E", "F"),
+    measure=c("NAS", "ORO_intensity_x1e5", "AST", "ALT"),
+    axis=c("NAFLD Activity Score", "Oil Red O staining intensity (x 10^5)",
+           "Serum AST (IU/L)", "Serum ALT (IU/L)"),
+    stringsAsFactors=FALSE
+  )
+  write_csv(x, file.path(out, "tables", "Fig2_selected_individual_observations.csv"))
+  stats_list <- list(); sum_list <- list(); tukey_list <- list()
+  for (i in seq_len(nrow(definitions))) {
+    panel <- definitions$Panel[i]
+    label <- definitions$measure[i]
+    d <- x[x$Panel == panel, c("Group", "Value", "Animal_Row")]
+    d$Group <- factor(d$Group, levels=cfg$groups)
+    fit <- stats::aov(Value ~ Group, data=d)
+    sm <- summary(fit)[[1]]
+    stats_list[[panel]] <- data.frame(
+      panel=panel, measure=label,
+      df_between=as.integer(sm$Df[1]), df_within=as.integer(sm$Df[2]),
+      F=as.numeric(sm[["F value"]][1]), p_value=as.numeric(sm[["Pr(>F)"]][1])
+    )
+    per_group <- do.call(rbind,lapply(cfg$groups,function(g) {
+      v <- d$Value[d$Group == g]
+      data.frame(panel=panel, measure=label, group=g, n=length(v),
+                 mean=mean(v), sd=stats::sd(v))
+    }))
+    per_group$group <- factor(per_group$group,levels=cfg$groups)
+    sum_list[[panel]] <- per_group
+    if (panel %in% c("C", "D")) {
+      t <- as.data.frame(stats::TukeyHSD(fit, "Group")$Group)
+      t$contrast <- rownames(t)
+      t$panel <- panel
+      t$measure <- label
+      tukey_list[[panel]] <- t[, c("panel", "measure", "contrast", "diff", "lwr", "upr", "p adj")]
+    }
+    p <- ggplot2::ggplot(d, ggplot2::aes(Group, Value)) +
+      ggplot2::geom_col(data=per_group, ggplot2::aes(x=group,y=mean),
+                        inherit.aes=FALSE, width=.7,fill="#47768c") +
+      ggplot2::geom_errorbar(data=per_group,
+                             ggplot2::aes(x=group,ymin=mean-sd,ymax=mean+sd),
+                             inherit.aes=FALSE,width=.23) +
+      ggplot2::geom_point(position=ggplot2::position_jitter(width=.05,height=0),
+                          size=2,shape=21,fill="white",color="gray40") +
+      ggplot2::labs(x=NULL,y=definitions$axis[i]) + base_theme()
+    plot_save(p,file.path(out,"figures",paste0("Fig2_",label,".pdf")),6,4.5)
+    plot_save(p,file.path(out,"figures",paste0("Fig2_",label,".tiff")),6,4.5)
+  }
+  summary_stats <- do.call(rbind,stats_list)
+  write_csv(summary_stats,file.path(out,"tables","Fig2_one_way_ANOVA.csv"))
+  write_csv(do.call(rbind,sum_list),file.path(out,"tables","Fig2_mean_sd.csv"))
+  write_csv(do.call(rbind,tukey_list),file.path(out,"tables","Fig2_Tukey_NAS_ORO.csv"))
+  summary_stats
 }
-
 
 # Proteomic differential abundance and sample quality control
 # pairwise-complete Spearman; exploratory Welch with BH within contrast.
@@ -283,8 +308,17 @@ run_figure3 <- function(mats,cfg,out) {
   vol <- tests[!is.na(tests$p_value) & is.finite(tests$log2fc),]
   vol$minus_log10p <- -log10(pmax(vol$p_value,.Machine$double.xmin))
   vol$classification <- ifelse(vol$dep, vol$compartment, "Other")
+  # Keep stage panels in experimental order and report counts from Welch tests.
+  vol$stage <- factor(vol$stage, levels=cfg$stages)
+  counts$stage <- factor(counts$stage, levels=cfg$stages)
+  counts$compartment <- factor(counts$compartment, levels=cfg$compartments)
+  counts$label <- sprintf("Up: %d   Down: %d", counts$up, counts$down)
   p <- ggplot2::ggplot(vol,ggplot2::aes(log2fc,minus_log10p,color=classification)) +
     ggplot2::geom_point(alpha=0.72,size=0.65) +
+    ggplot2::geom_text(data=counts,
+                       mapping=ggplot2::aes(x=Inf,y=Inf,label=label),
+                       inherit.aes=FALSE,hjust=1.08,vjust=1.4,
+                       size=2.8,color="black") +
     ggplot2::facet_grid(compartment~stage,scales="free_y") +
     ggplot2::geom_vline(xintercept=c(-cfg$dep_min_abs_log2fc,cfg$dep_min_abs_log2fc),
                         linetype=2,color="gray60") +
@@ -310,8 +344,10 @@ run_figure4 <- function(cfg,root,out) {
   assert_true(nrow(x)>0,"IPA file contains no rows")
   assert_true(all(x$stage %in% cfg$stages),"IPA must use stages HFDE HFDM HFDL")
   assert_true(all(x$compartment %in% cfg$compartments),"IPA must use compartment Liver or Urinary EVs")
-  assert_true(all(nzchar(x$pathway)),"IPA rows need pathway name")
-  assert_true(all(nzchar(x$source_file)),"IPA rows require traceable source filenames")
+  assert_true(!anyNA(x$pathway) && all(nzchar(trimws(x$pathway))),
+              "IPA rows need pathway name")
+  assert_true(!anyNA(x$source_file) && all(nzchar(trimws(x$source_file))),
+              "IPA rows require traceable source filenames")
   # Only use IPA source files associated with the present HFD cohort.
   assert_true(!any(grepl("fruc|2025",x$source_file,ignore.case=TRUE)),
               "IPA input includes source files from another analysis batch")
@@ -320,7 +356,7 @@ run_figure4 <- function(cfg,root,out) {
   assert_true(all(is.finite(x$minus_log10_p)) && all(x$minus_log10_p>=0),
               "IPA significance must be finite -log10(p) >= 0")
   assert_true(max(x$minus_log10_p)<=9,
-              "IPA figure shared scale is 0-9; at least one value exceeds 9, review rather than clip")
+              "IPA figure shared scale is 0-9; a value exceeds 9 and needs source review")
   assert_true(!anyDuplicated(paste(x$compartment,x$stage,x$pathway,sep="|")),
               "Duplicate IPA pathway within a panel; resolve manually")
   groups <- expand.grid(compartment=cfg$compartments,stage=cfg$stages,stringsAsFactors=FALSE)
@@ -536,7 +572,7 @@ run_figure6 <- function(mats,cfg,root,out) {
       result$rf <- rfout
     }
   }
-  # Join histology and proteomics measurements by animal identifier.
+  # Join histology and proteomics only when an independently verified animal-ID map exists.
   nas_path <- file.path(root,"data","nas_animal_matched.csv")
   hpx <- accession_for(cmap,"HPX")
   if(!file.exists(nas_path)) {
