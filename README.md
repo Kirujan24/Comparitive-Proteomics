@@ -18,6 +18,7 @@ The study includes four experimental groups: normal diet (ND) and high-fat diet 
 ## Repository Contents
 
 - `scripts/proteomics_analysis.R` — comparative proteomics analysis workflow
+- `.gitignore` — excludes local experimental inputs and generated outputs from version control
 
 ## Usage
 
