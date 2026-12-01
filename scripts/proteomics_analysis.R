@@ -130,7 +130,7 @@ run_inputs <- function(cfg, root, out) {
   ev_path <- file.path(root,"data","Fig3_13_EVs_Log2_MedianNormalized.csv")
   if(!all(file.exists(c(liver_path,ev_path)))) {
     stop(paste(
-      "Missing normalized Fig3 matrices. Put BOTH exact source files in input/:",
+      "Missing normalized Fig3 matrices. Place both required source files in data/:",
       basename(liver_path),"and",basename(ev_path),
       "Consult the input file list."),call.=FALSE)
   }
