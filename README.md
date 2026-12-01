@@ -1,17 +1,15 @@
 # Comparative Proteomics of Matched Liver Tissue and Urinary Extracellular Vesicle Preparations During Experimental NAFLD Progression
 
-R-based computational analysis of matched liver tissue and urinary extracellular vesicle (EV) preparations during experimental non-alcoholic fatty liver disease (NAFLD) progression.
+R-based analysis of matched liver tissue and urinary extracellular vesicle (EV) preparations during experimental non-alcoholic fatty liver disease (NAFLD) progression.
 
 ## Study Overview
 
-The study includes four experimental groups: normal diet (ND) and high-fat diet at 6 weeks (HFDE), 12 weeks (HFDM), and 18 weeks (HFDL), with three rats per group. Urinary EV preparations correspond to the final Pass-3 microfluidic-enriched fractions.
+The study includes four experimental groups: normal diet (ND) and high-fat diet at 6 weeks (HFDE), 12 weeks (HFDM), and 18 weeks (HFDL), with three rats per group. Urinary EV preparations refer to the final Pass-3 microfluidic-enriched fractions.
 
 ## Analysis
 
-The R workflow covers:
-
 - Proteomic data processing and quality assessment
-- Principal component analysis (PCA)
+- Principal component analysis (PCA) and sample correlations
 - Differential protein abundance analysis
 - Ingenuity Pathway Analysis (IPA) visualization
 - Cross-compartment proteomic comparisons
@@ -19,19 +17,30 @@ The R workflow covers:
 
 ## Repository Contents
 
-- `scripts/proteomics_analysis.R` — R workflow for comparative proteomic analysis
+- `scripts/proteomics_analysis.R` — comparative proteomics analysis workflow
 
 ## Usage
 
-The script is designed for execution in RStudio with the corresponding experimental input tables.
+Run in RStudio from the repository root. Install `ggplot2` for the primary analyses; `randomForest` is optional for candidate protein feature ranking.
 
-Install the required packages:
+```r
+install.packages("ggplot2")
+# Optional:
+install.packages("randomForest")
+```
 
-`install.packages(c("ggplot2", "randomForest"))`
+Create a local `data/` folder containing the two required, median-normalized log2 protein abundance matrices:
 
-From the repository root, with the study input files placed in the local `data/` directory:
+- `Fig3_13_Liver_Log2_MedianNormalized.csv`
+- `Fig3_13_EVs_Log2_MedianNormalized.csv`
 
-`source("scripts/proteomics_analysis.R")`
+The script also accepts additional input tables for individual analyses when available: `Figure2_CtoF_Individual_Data.csv`, `ipa_2026_six_panel.csv`, `candidate_accessions.csv`, and `nas_animal_matched.csv`. These inputs are not included in this repository.
+
+```r
+source("scripts/proteomics_analysis.R")
+```
+
+Outputs are saved in timestamped folders under `results/`.
 
 ## Data Availability
 
